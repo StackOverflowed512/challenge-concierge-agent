@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+data/
+.env
+.pytest_cache/
+.claude/
+*.log
+# Challenge requirement documents (not part of the code)
+*.pdf

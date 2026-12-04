@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Create AI Agents — Challenge Concierge</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="logo">◆</span>
+    <div>
+      <h1>Create AI Agents</h1>
+      <p>Challenge Concierge · Dubai Chamber of Digital Economy</p>
+    </div>
+  </div>
+  <div class="header-right">
+    <span id="mode-badge" class="badge">…</span>
+    <label class="role">Role
+      <select id="role">
+        <option value="participant">Participant</option>
+        <option value="jury">Jury / Organizer</option>
+      </select>
+    </label>
+    <input id="jury-token" type="password" placeholder="Jury token" class="hidden">
+  </div>
+</header>
+
+<nav id="tabs">
+  <button data-tab="agent" class="active">AI Agent</button>
+  <button data-tab="register">Register</button>
+  <button data-tab="teams">Teams</button>
+  <button data-tab="submissions">Submissions</button>
+  <button data-tab="jury">Jury &amp; Leaderboard</button>
+  <button data-tab="audit">Audit Log</button>
+</nav>
+
+<main>
+  <!-- ======================= AGENT ======================= -->
+  <section id="tab-agent" class="tab active">
+    <div class="agent-layout">
+      <div class="chat-panel card">
+        <div class="chat-head">
+          <h2>Talk to the agent</h2>
+          <button id="new-thread" class="ghost">New conversation</button>
+        </div>
+        <div id="chat" class="chat"></div>
+        <div id="approval" class="approval hidden"></div>
+        <form id="chat-form" class="chat-form">
+          <textarea id="chat-input" rows="2" placeholder="Describe your goal, e.g. Register Jane Doe, email jane@example.com, age 19, category Youth, stage Prototype, team &quot;Falcons&quot;"></textarea>
+          <button type="submit" id="send">Send</button>
+        </form>
+        <div class="examples">
+          <span>Try:</span>
+          <button class="chip" data-ex='Register Jane Doe, email jane@example.com, age 19, from UAE, category Youth, stage Prototype, team "Falcons"'>Register + team</button>
+          <button class="chip" data-ex='Register Omar Ali, email omar@example.com, age 20, category Youth, stage Prototype and join team "Falcons"'>Join a team</button>
+          <button class="chip" data-ex='Submit project "MediQueue" for jane@example.com, team "Falcons"; problem: Patients in Dubai clinics wait over 2 hours for appointments; target users: clinics and patients; impact: reduce average wait time by 40 percent; business model: SaaS subscription per clinic; prototype: https://github.com/example/mediqueue; deck: https://example.com/mediqueue-deck.pdf; video: https://youtube.com/watch?v=demo'>Full submission</button>
+          <button class="chip" data-ex="What is the status of jane@example.com">Check status</button>
+          <button class="chip" data-ex="Score submission 1: impact 8, technical 7, business 9 as juror Amina">Score (jury)</button>
+          <button class="chip" data-ex="Run semi-final selection">Selection (jury)</button>
+          <button class="chip" data-ex="What are the rules?">Rules</button>
+        </div>
+      </div>
+      <aside class="trace card">
+        <h2>Agent trace</h2>
+        <p class="muted small">How the agent understood, planned and acted on your last request.</p>
+        <div id="trace"><p class="muted">No run yet.</p></div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ======================= REGISTER ======================= -->
+  <section id="tab-register" class="tab">
+    <div class="grid2">
+      <form id="form-register" class="card form">
+        <h2>Individual registration</h2>
+        <p class="muted small">Free of charge. Every team member registers individually.</p>
+        <label>Full name<input name="full_name" required></label>
+        <label>E-mail<input name="email" type="email" required></label>
+        <div class="row">
+          <label>Age<input name="age" type="number" min="1" max="119" required></label>
+          <label>Country<input name="country"></label>
+        </div>
+        <div class="row">
+          <label>Category<select name="category" class="sel-category"></select></label>
+          <label>Project stage<select name="project_stage" class="sel-stage"></select></label>
+        </div>
+        <label class="check"><input type="checkbox" name="consent_privacy" checked> I agree that my data is processed only for this challenge.</label>
+        <button type="submit">Register</button>
+        <div class="result"></div>
+      </form>
+      <form id="form-status" class="card form">
+        <h2>Check my status</h2>
+        <label>E-mail<input name="email" type="email" required></label>
+        <button type="submit">Look up</button>
+        <div class="result"></div>
+      </form>
+    </div>
+  </section>
+
+  <!-- ======================= TEAMS ======================= -->
+  <section id="tab-teams" class="tab">
+    <div class="grid2">
+      <form id="form-team" class="card form">
+        <h2>Create a team</h2>
+        <p class="muted small">Maximum 6 members. Youth teams need a lead under 21.</p>
+        <label>Team name<input name="name" required></label>
+        <label>Lead e-mail (must be registered)<input name="lead_email" type="email" required></label>
+        <label>Category<select name="category" class="sel-category"></select></label>
+        <button type="submit">Create team</button>
+        <div class="result"></div>
+      </form>
+      <form id="form-member" class="card form">
+        <h2>Add a member</h2>
+        <label>Team name<input name="team" required></label>
+        <label>Member e-mail (must be registered)<input name="email" type="email" required></label>
+        <button type="submit">Add member</button>
+        <div class="result"></div>
+      </form>
+    </div>
+    <div class="card">
+      <div class="chat-head"><h2>Teams</h2><button class="ghost" id="refresh-teams">Refresh</button></div>
+      <div id="teams-list"></div>
+    </div>
+  </section>
+
+  <!-- ======================= SUBMISSIONS ======================= -->
+  <section id="tab-submissions" class="tab">
+    <div class="grid2">
+      <form id="form-submission" class="card form">
+        <h2>New submission</h2>
+        <p class="muted small">Saved as a draft. Finalise once the prototype, pitch deck and demo video are attached. English only.</p>
+        <div class="row">
+          <label>Your e-mail<input name="email" type="email" required></label>
+          <label>Team (optional)<input name="team_name"></label>
+        </div>
+        <label>Project title<input name="title" required></label>
+        <label>Problem statement<textarea name="problem_statement" rows="2"></textarea></label>
+        <label>Target users / customer need<input name="target_users"></label>
+        <label>Measurable impact metric<input name="impact_metric" placeholder="e.g. reduce wait times by 40%"></label>
+        <label>Business / scalability model<input name="business_model"></label>
+        <label>Prototype link<input name="prototype_url" type="url"></label>
+        <label>Pitch deck link<input name="pitch_deck_url" type="url"></label>
+        <label>Demo video link<input name="demo_video_url" type="url"></label>
+        <button type="submit">Save draft</button>
+        <div class="result"></div>
+      </form>
+      <div class="card">
+        <div class="chat-head"><h2>All submissions</h2><button class="ghost" id="refresh-subs">Refresh</button></div>
+        <div id="subs-list"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================= JURY ======================= -->
+  <section id="tab-jury" class="tab">
+    <div class="grid2">
+      <form id="form-score" class="card form">
+        <h2>Score a submission</h2>
+        <p class="muted small">Requires the jury role and token. Scores 0–10.</p>
+        <div class="row">
+          <label>Submission #<input name="submission_id" type="number" min="1" required></label>
+          <label>Juror<input name="juror" required></label>
+        </div>
+        <div class="row3">
+          <label>Impact<input name="impact" type="number" min="0" max="10" required></label>
+          <label>Technical<input name="technical" type="number" min="0" max="10" required></label>
+          <label>Business<input name="business" type="number" min="0" max="10" required></label>
+        </div>
+        <label>Comment<input name="comment"></label>
+        <button type="submit">Save score</button>
+        <div class="result"></div>
+      </form>
+      <div class="card form">
+        <h2>Selection</h2>
+        <p class="muted small">24 semi-finalists → 12 finalists → Grand Final winner.</p>
+        <label>Advance from stage
+          <select id="advance-from">
+            <option value="submitted">submitted → semi_finalist (24)</option>
+            <option value="semi_finalist">semi_finalist → finalist (12)</option>
+            <option value="finalist">finalist → winner (1)</option>
+          </select>
+        </label>
+        <div class="row">
+          <button id="preview-advance" class="ghost" type="button">Preview</button>
+          <button id="do-advance" type="button">Advance</button>
+        </div>
+        <div id="advance-result" class="result"></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="chat-head"><h2>Leaderboard</h2><button class="ghost" id="refresh-board">Refresh</button></div>
+      <div id="stats" class="stats"></div>
+      <div id="board"></div>
+    </div>
+  </section>
+
+  <!-- ======================= AUDIT ======================= -->
+  <section id="tab-audit" class="tab">
+    <div class="card">
+      <div class="chat-head"><h2>Agent decisions &amp; tool calls</h2><button class="ghost" id="refresh-audit">Refresh</button></div>
+      <p class="muted small">PII-redacted audit trail (jury token required).</p>
+      <div id="audit-list"></div>
+    </div>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>
