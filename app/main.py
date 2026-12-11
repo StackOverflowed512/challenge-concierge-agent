@@ -12,7 +12,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import config, db, services
+from .agent import workflow_builder
 from .agent.runner import get_runner
+from .agent.workflow_runtime import get_workflow_runner, mermaid
 from .privacy import redact_text
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -37,6 +39,7 @@ async def lifespan(_: FastAPI):
     db.init_db()
     _setup_logging()
     get_runner()
+    get_workflow_runner()
     yield
 
 
@@ -120,6 +123,25 @@ class ChatIn(BaseModel):
 
 class ApprovalIn(BaseModel):
     thread_id: str
+    approved: bool
+
+
+class WorkflowGenerateIn(BaseModel):
+    requirement: str = Field(min_length=3, max_length=4000)
+    role: str = "participant"
+
+
+class WorkflowSaveIn(BaseModel):
+    spec: dict
+    requirement: str = Field(default="", max_length=4000)
+    role: str = "participant"
+
+
+class WorkflowRunIn(BaseModel):
+    inputs: dict = Field(default_factory=dict)
+
+
+class WorkflowApprovalIn(BaseModel):
     approved: bool
 
 
@@ -265,6 +287,93 @@ def agent_approve(body: ApprovalIn):
 @app.get("/api/agent/history/{thread_id}")
 def agent_history(thread_id: str):
     return get_runner().history(thread_id)
+
+
+# ----------------------------------------------------------------------------- workflow builder
+def _role(role: str, token: str) -> str:
+    role = role if role in {"participant", "jury"} else "participant"
+    if role == "jury" and not secrets.compare_digest(token or "", config.JURY_TOKEN):
+        raise HTTPException(status_code=401, detail="Jury role requires a valid X-Jury-Token header.")
+    return role
+
+
+def _workflow_out(wf: dict) -> dict:
+    return {**wf, "mermaid": mermaid(wf["spec"])}
+
+
+@app.post("/api/workflows/generate")
+def workflow_generate(body: WorkflowGenerateIn, x_jury_token: str = Header(default="")):
+    """Requirement text -> workflow definition (LLM, validated against the tool schemas). Not saved yet."""
+    role = _role(body.role, x_jury_token)
+    try:
+        out = workflow_builder.generate_workflow(body.requirement, role)
+    except workflow_builder.WorkflowError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    services.audit("workflow_generated", {"mode": out["mode"], "role": role, "name": out["spec"]["name"],
+                                          "steps": [s["tool"] for s in out["spec"]["steps"]],
+                                          "warnings": out["warnings"]})
+    return {**out, "role": role, "mermaid": mermaid(out["spec"])}
+
+
+@app.post("/api/workflows", status_code=201)
+def workflow_save(body: WorkflowSaveIn, x_jury_token: str = Header(default="")):
+    """Save a (possibly hand-edited) workflow definition; it is validated again before saving."""
+    role = _role(body.role, x_jury_token)
+    try:
+        spec, warnings = workflow_builder.normalize_spec(body.spec, role)
+    except workflow_builder.WorkflowError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    wf = services.save_workflow(spec, body.requirement, role)
+    services.audit("workflow_saved", {"workflow_id": wf["id"], "name": spec["name"], "role": role})
+    return {**_workflow_out(wf), "warnings": warnings}
+
+
+@app.get("/api/workflows")
+def workflow_list():
+    return services.list_workflows()
+
+
+@app.get("/api/workflows/{workflow_id}")
+def workflow_get(workflow_id: int):
+    return _workflow_out(services.get_workflow(workflow_id))
+
+
+@app.delete("/api/workflows/{workflow_id}", status_code=204, dependencies=[Depends(require_jury)])
+def workflow_delete(workflow_id: int):
+    services.delete_workflow(workflow_id)
+
+
+@app.post("/api/workflows/{workflow_id}/run")
+def workflow_run(workflow_id: int, body: WorkflowRunIn, x_jury_token: str = Header(default="")):
+    wf = services.get_workflow(workflow_id)
+    role = _role(wf["role"], x_jury_token)
+    try:
+        return get_workflow_runner().run(wf, body.inputs, role)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@app.post("/api/workflows/runs/{thread_id}/approve")
+def workflow_approve(thread_id: str, body: WorkflowApprovalIn, x_jury_token: str = Header(default="")):
+    runner = get_workflow_runner()
+    try:
+        wf = services.get_workflow(runner.workflow_id_of(thread_id))
+    except (ValueError, services.ServiceError):
+        raise HTTPException(status_code=404, detail="Unknown workflow run.")
+    _role(wf["role"], x_jury_token)
+    try:
+        return runner.resume(wf, thread_id, body.approved)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
+@app.get("/api/workflows/runs/{thread_id}")
+def workflow_run_status(thread_id: str):
+    runner = get_workflow_runner()
+    try:
+        return runner.snapshot(services.get_workflow(runner.workflow_id_of(thread_id)), thread_id)
+    except (ValueError, services.ServiceError):
+        raise HTTPException(status_code=404, detail="Unknown workflow run.")
 
 
 # ----------------------------------------------------------------------------- UI
