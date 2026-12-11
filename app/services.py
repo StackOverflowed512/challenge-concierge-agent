@@ -514,6 +514,43 @@ def stats() -> dict:
         }
 
 
+# --------------------------------------------------------------------------- workflow agents
+def _workflow_row(row) -> dict:
+    d = dict(row)
+    d["spec"] = json.loads(d["spec"])
+    return d
+
+
+def save_workflow(spec: dict, requirement: str = "", role: str = "participant") -> dict:
+    """Store a validated workflow spec (see app.agent.workflow_builder.normalize_spec)."""
+    with get_conn() as conn:
+        cur = conn.execute(
+            "INSERT INTO workflows (name, description, requirement, role, spec) VALUES (?, ?, ?, ?, ?)",
+            (spec["name"], spec.get("description", ""), redact((requirement or "").strip())[:4000], role,
+             json.dumps(spec, ensure_ascii=False)),
+        )
+        return _workflow_row(conn.execute("SELECT * FROM workflows WHERE id = ?", (cur.lastrowid,)).fetchone())
+
+
+def get_workflow(workflow_id: int) -> dict:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM workflows WHERE id = ?", (int(workflow_id),)).fetchone()
+    if row is None:
+        raise ServiceError(f"Workflow #{workflow_id} does not exist.")
+    return _workflow_row(row)
+
+
+def list_workflows() -> list[dict]:
+    with get_conn() as conn:
+        return [_workflow_row(r) for r in conn.execute("SELECT * FROM workflows ORDER BY id DESC").fetchall()]
+
+
+def delete_workflow(workflow_id: int) -> None:
+    with get_conn() as conn:
+        if conn.execute("DELETE FROM workflows WHERE id = ?", (int(workflow_id),)).rowcount == 0:
+            raise ServiceError(f"Workflow #{workflow_id} does not exist.")
+
+
 def audit(event: str, detail: Any = "", thread_id: str = "") -> None:
     """Write a PII-redacted audit entry (TR-08)."""
     if not isinstance(detail, str):

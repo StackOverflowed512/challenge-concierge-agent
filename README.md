@@ -31,7 +31,7 @@ Check the LLM connection, and see **[TESTING.md](TESTING.md)** for the full manu
 .\.venv\Scripts\python scripts\check_llm.py
 ```
 
-Run the tests (26 tests: services, agent graph, LLM layer, API):
+Run the tests (33 tests: services, agent graph, LLM layer, API, workflow builder):
 
 ```powershell
 .\.venv\Scripts\python -m pytest
@@ -100,6 +100,42 @@ which gives multi-turn memory and lets approvals resume.
 `finalize_submission`*, `withdraw_submission`*, `list_submissions`, `get_leaderboard`, and jury-only:
 `score_submission`, `preview_advancement`, `advance_stage`* (* = needs human approval).
 
+## Workflow Builder: create a workflow agent from a text requirement
+
+The **Workflow Builder** tab lets anyone describe a workflow in plain English and turn it into a reusable,
+runnable agent, e.g. *"When a new participant signs up, check their eligibility, register them and create a team
+they lead."*
+
+1. **Design (LLM).** One Mistral call turns the requirement into a JSON workflow definition: named **inputs** and
+   ordered **tool steps**. Arguments are literals, `{{inputs.<name>}}` (asked for on each run) or
+   `{{steps.<id>.<field>}}` (a field of an earlier step's result, e.g. the new submission's `id`). Parts of the
+   requirement no tool can do are reported, not invented. E-mails in the requirement are tokenised first.
+2. **Validate (code).** `normalize_spec` checks the design against the real tool schemas: unknown tools and
+   arguments are dropped, jury-only tools are refused for participants, broken references are removed, missing
+   required arguments are wired to earlier results or new inputs, and a completeness check is always inserted
+   before `finalize_submission`. Every change is listed as a warning. The JSON can be edited before saving and is
+   validated again on save.
+3. **Compile & run (LangGraph).** A saved workflow becomes its own `StateGraph`: one node per step, a conditional
+   edge after each (continue, or jump to `finish`), `interrupt()` before critical tools, and a `SqliteSaver`
+   checkpointer (`data/workflow_checkpoints.db`) so approvals resume. No LLM is called at run time: runs are
+   deterministic, apply the same business checks as the main agent (tool errors, eligibility, English,
+   completeness), and are written to the audit log with PII redacted.
+
+Without an LLM (or if the call fails) a keyword-based designer produces the workflow instead, and the UI says so.
+
+| Route | Purpose |
+|---|---|
+| `POST /api/workflows/generate` | `{requirement, role}` → validated draft `{spec, warnings, mode, mermaid}` (not saved) |
+| `POST /api/workflows` | Save a (possibly edited) spec; re-validated |
+| `GET /api/workflows`, `GET /api/workflows/{id}` | List / read saved workflow agents |
+| `DELETE /api/workflows/{id}` | Delete (jury token) |
+| `POST /api/workflows/{id}/run` | `{inputs}` → run snapshot (trace, status, approval request) |
+| `POST /api/workflows/runs/{thread_id}/approve` | `{approved}` → resume a paused run |
+
+Jury workflows (using `score_submission`, `preview_advancement`, `advance_stage`) need the jury role and token to
+generate, save and run. Code: `app/agent/workflow_builder.py` (design + validation),
+`app/agent/workflow_runtime.py` (graph compiler + runner).
+
 ## Requirement traceability
 
 | Requirement | Where it is implemented |
@@ -142,7 +178,8 @@ app/
   services.py      business rules (shared by the REST API and the agent tools)
   privacy.py       PII masking and redaction
   main.py          FastAPI app
-  agent/           state.py, tools.py, graph.py, offline_brain.py, llm_brain.py, runner.py
+  agent/           state.py, tools.py, graph.py, offline_brain.py, llm_brain.py, runner.py,
+                   workflow_builder.py (text requirement -> workflow spec), workflow_runtime.py
   static/          web UI (index.html, app.js, style.css)
 tests/             pytest suite
 data/              SQLite databases and logs (created at runtime)

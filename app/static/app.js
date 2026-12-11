@@ -56,7 +56,7 @@ function md(text) {
 $$("#tabs button").forEach((b) => b.addEventListener("click", () => {
   $$("#tabs button").forEach((x) => x.classList.toggle("active", x === b));
   $$(".tab").forEach((t) => t.classList.toggle("active", t.id === `tab-${b.dataset.tab}`));
-  const loaders = { teams: loadTeams, submissions: loadSubs, jury: loadBoard, audit: loadAudit };
+  const loaders = { teams: loadTeams, submissions: loadSubs, jury: loadBoard, audit: loadAudit, workflows: loadWorkflows };
   loaders[b.dataset.tab]?.();
 }));
 
@@ -145,7 +145,7 @@ $("#chat-form").addEventListener("submit", async (ev) => {
 $("#chat-input").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#chat-form").requestSubmit(); }
 });
-$$(".chip").forEach((c) => c.addEventListener("click", () => { $("#chat-input").value = c.dataset.ex; $("#chat-input").focus(); }));
+$$(".chip:not(.wf-ex)").forEach((c) => c.addEventListener("click", () => { $("#chat-input").value = c.dataset.ex; $("#chat-input").focus(); }));
 $("#new-thread").addEventListener("click", () => {
   threadId = null; localStorage.removeItem("threadId");
   chat.innerHTML = ""; $("#trace").innerHTML = "<p class='muted'>No run yet.</p>"; renderApproval({});
@@ -292,6 +292,140 @@ $("#refresh-teams").addEventListener("click", loadTeams);
 $("#refresh-subs").addEventListener("click", loadSubs);
 $("#refresh-board").addEventListener("click", loadBoard);
 $("#refresh-audit").addEventListener("click", loadAudit);
+
+// ------------------------------------------------------------------ workflow builder
+let wfDraft = null;     // last generated (unsaved) workflow: {spec, role, requirement}
+let wfRun = null;       // {workflow, thread_id}
+
+function flowHtml(steps, trace) {
+  const byStep = Object.fromEntries((trace || []).map((t) => [t.step, t]));
+  return `<div class="flow">${steps.map((s, i) => {
+    const t = byStep[s.id];
+    const cls = ["wf-step", s.critical ? "critical" : "", t ? (t.ok && !t.check ? "ok" : "fail") : ""].join(" ");
+    const status = t ? (t.ok ? (t.check ? `<span class="st-err">✗ ${esc(t.check)}</span>` : `<span class="st-ok">✓ ok</span>`)
+      : `<span class="st-err">✗ ${esc(t.error)}</span>`) : "";
+    return `${i ? '<div class="arrow">↓</div>' : ""}<div class="${cls}">
+      <b>${esc(s.id)}</b> <span class="name">${esc(s.tool)}</span>${s.critical ? '<span class="tag warn">needs approval</span>' : ""} ${status}
+      <div class="muted">${esc(s.description)}</div>
+      <pre>${esc(JSON.stringify(t ? t.args : s.args))}</pre></div>`;
+  }).join("")}</div>`;
+}
+
+function inputsHtml(inputs) {
+  if (!inputs.length) return "<p class='muted small'>No inputs: the workflow runs as is.</p>";
+  return `<ul class="small">${inputs.map((i) => `<li><code>${esc(i.name)}</code> — ${esc(i.description)}${i.required ? "" : " <span class='muted'>(optional)</span>"}</li>`).join("")}</ul>`;
+}
+
+function renderDraft(out) {
+  const spec = out.spec;
+  const modeNote = out.mode === "llm" ? `Designed by the LLM` : out.mode === "offline-fallback"
+    ? `<span class="err">⚠ ${esc(out.llm_error)} Used the offline designer instead.</span>` : "Designed by the offline (keyword) designer";
+  $("#wf-draft").innerHTML = `
+    <p class="small muted">${modeNote} · role: ${esc(out.role)}</p>
+    ${out.warnings.length ? `<ul class="warnings">${out.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
+    <label>Name<input id="wf-name" value="${esc(spec.name)}"></label>
+    <label>Description<input id="wf-desc" value="${esc(spec.description)}"></label>
+    <h3 class="small muted">INPUTS (asked for on every run)</h3>${inputsHtml(spec.inputs)}
+    <h3 class="small muted">STEPS</h3>${flowHtml(spec.steps)}
+    <details><summary>Edit the workflow definition (JSON)</summary>
+      <textarea id="wf-json" class="json" rows="14">${esc(JSON.stringify(spec, null, 2))}</textarea></details>
+    <button id="wf-save" type="button">Save workflow agent</button> <span id="wf-save-msg" class="small"></span>`;
+  $("#wf-save").onclick = saveDraft;
+}
+
+$("#wf-generate").addEventListener("click", async () => {
+  const requirement = $("#wf-requirement").value.trim();
+  if (!requirement) return;
+  const btn = $("#wf-generate");
+  btn.disabled = true;
+  $("#wf-draft").innerHTML = `<p class="muted small">${llmActive ? "The LLM is designing the workflow… (rate limits can make this take up to a minute)" : "Designing the workflow…"}</p>`;
+  try {
+    const out = await api("/api/workflows/generate", { method: "POST", body: { requirement, role: role() } });
+    wfDraft = { ...out, requirement };
+    renderDraft(out);
+  } catch (e) { $("#wf-draft").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+  finally { btn.disabled = false; }
+});
+$$(".wf-ex").forEach((c) => c.addEventListener("click", () => { $("#wf-requirement").value = c.dataset.ex; $("#wf-requirement").focus(); }));
+
+async function saveDraft() {
+  const msg = $("#wf-save-msg");
+  let spec;
+  try { spec = JSON.parse($("#wf-json").value); } catch (e) { msg.innerHTML = `<span class="err">Invalid JSON: ${esc(e.message)}</span>`; return; }
+  spec.name = $("#wf-name").value.trim() || spec.name;
+  spec.description = $("#wf-desc").value.trim();
+  try {
+    const wf = await api("/api/workflows", { method: "POST", body: { spec, requirement: wfDraft.requirement, role: wfDraft.role } });
+    msg.innerHTML = `<span class="ok">Saved as workflow #${wf.id}.</span>${wf.warnings.length ? ` <span class="muted">${esc(wf.warnings.join(" "))}</span>` : ""}`;
+    await loadWorkflows();
+    openRun(wf);
+  } catch (e) { msg.innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+}
+
+async function loadWorkflows() {
+  try {
+    const list = await api("/api/workflows");
+    $("#wf-list").innerHTML = list.length ? list.map((w) => `
+      <div class="wf-item"><div><b>#${w.id} ${esc(w.name)}</b>${w.role === "jury" ? '<span class="tag">jury</span>' : ""}
+        <div class="muted small">${esc(w.description)}</div>
+        <div class="small">${w.spec.steps.map((s) => `<code>${esc(s.tool)}</code>`).join(" → ")}</div></div>
+        <div class="actions"><button data-wf-run="${w.id}">Run</button>${role() === "jury" ? `<button class="ghost" data-wf-del="${w.id}">Delete</button>` : ""}</div></div>`).join("")
+      : "<p class='muted'>No workflow agents yet. Describe one on the left.</p>";
+    $$("[data-wf-run]").forEach((b) => b.addEventListener("click", async () => openRun(await api(`/api/workflows/${b.dataset.wfRun}`))));
+    $$("[data-wf-del]").forEach((b) => b.addEventListener("click", async () => {
+      if (!confirm(`Delete workflow #${b.dataset.wfDel}?`)) return;
+      try { await api(`/api/workflows/${b.dataset.wfDel}`, { method: "DELETE", jury: true }); loadWorkflows(); }
+      catch (e) { alert(e.message); }
+    }));
+  } catch (e) { $("#wf-list").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+$("#refresh-wf").addEventListener("click", loadWorkflows);
+
+function openRun(wf) {
+  wfRun = { workflow: wf, thread_id: null };
+  const box = $("#wf-run");
+  box.classList.remove("hidden");
+  const field = (i) => `<label>${esc(i.description)}${i.required || /optional/i.test(i.description) ? "" : " (optional)"}
+    <input name="${esc(i.name)}" ${i.type === "integer" ? 'type="number"' : ""} ${i.required ? "required" : ""}></label>`;
+  box.innerHTML = `<h2>Run: ${esc(wf.spec.name)}</h2>
+    ${wf.role === "jury" ? "<p class='small muted'>Jury workflow: needs the Jury role and token.</p>" : ""}
+    <form id="wf-run-form" class="form">${wf.spec.inputs.map(field).join("")}
+      <button type="submit">Run workflow agent</button></form>
+    <div id="wf-run-out"></div>`;
+  $("#wf-run-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const inputs = {};
+    for (const el of ev.target.elements) if (el.name && el.value.trim() !== "") inputs[el.name] = el.value.trim();
+    const btn = $("button[type=submit]", ev.target);
+    btn.disabled = true;
+    try { renderRun(await api(`/api/workflows/${wf.id}/run`, { method: "POST", body: { inputs }, jury: wf.role === "jury" })); }
+    catch (e) { $("#wf-run-out").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+    finally { btn.disabled = false; }
+  });
+  box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function renderRun(r) {
+  wfRun.thread_id = r.thread_id;
+  const a = r.awaiting_approval;
+  $("#wf-run-out").innerHTML = `
+    <p class="small muted">Run ${esc(r.thread_id)} · status: <b>${esc(r.status)}</b></p>
+    ${flowHtml(wfRun.workflow.spec.steps, r.trace)}
+    ${a ? `<div class="approval"><b>⚠ Approval needed</b><p class="small">${esc(a.question)}</p>
+      ${a.actions.map((x) => `<div class="tool"><span class="name">${esc(x.tool)}</span> — ${esc(x.description)}<pre>${esc(JSON.stringify(x.args))}</pre></div>`).join("")}
+      <div class="actions"><button id="wf-yes">Approve</button><button id="wf-no" class="danger">Reject</button></div></div>` : ""}
+    ${r.final_output ? `<div class="msg bot">${md(r.final_output)}</div>` : ""}`;
+  if (a) {
+    const decideWf = async (approved) => {
+      $$("#wf-run-out .approval button").forEach((b) => (b.disabled = true));
+      try {
+        renderRun(await api(`/api/workflows/runs/${r.thread_id}/approve`, { method: "POST", body: { approved }, jury: wfRun.workflow.role === "jury" }));
+      } catch (e) { $("#wf-run-out").insertAdjacentHTML("beforeend", `<div class="err">${esc(e.message)}</div>`); }
+    };
+    $("#wf-yes").onclick = () => decideWf(true);
+    $("#wf-no").onclick = () => decideWf(false);
+  }
+}
 
 // ------------------------------------------------------------------ init
 (async function init() {
