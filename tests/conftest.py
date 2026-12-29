@@ -15,15 +15,20 @@ def fresh(tmp_path, monkeypatch):
     """Point the app at a brand-new SQLite database and checkpointer."""
     from app import config, db
     from app.agent import runner as runner_mod
+    from app.agent import workflow_runtime
 
     monkeypatch.setattr(config, "JURY_TOKEN", "test-jury")
     monkeypatch.setattr(config, "LLM_PROVIDER", "offline")
     db.set_db_path(tmp_path / "app.db")
     r = runner_mod.AgentRunner(tmp_path / "ckpt.db")
     runner_mod.set_runner(r)
+    wr = workflow_runtime.WorkflowRunner(tmp_path / "wf_ckpt.db")
+    workflow_runtime.set_workflow_runner(wr)
     yield r
     r.close()
+    wr.close()
     runner_mod.set_runner(None)
+    workflow_runtime.set_workflow_runner(None)
 
 
 @pytest.fixture()

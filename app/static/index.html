@@ -29,6 +29,7 @@
 
 <nav id="tabs">
   <button data-tab="agent" class="active">AI Agent</button>
+  <button data-tab="workflows">Workflow Builder</button>
   <button data-tab="register">Register</button>
   <button data-tab="teams">Teams</button>
   <button data-tab="submissions">Submissions</button>
@@ -67,6 +68,34 @@
         <p class="muted small">How the agent understood, planned and acted on your last request.</p>
         <div id="trace"><p class="muted">No run yet.</p></div>
       </aside>
+    </div>
+  </section>
+
+  <!-- ======================= WORKFLOW BUILDER ======================= -->
+  <section id="tab-workflows" class="tab">
+    <div class="grid2">
+      <div class="card form">
+        <h2>Describe a workflow agent</h2>
+        <p class="muted small">Write the requirement in plain English. The LLM designs a workflow (inputs + tool steps); it is
+          checked against the portal's real tools, compiled into its own LangGraph agent, and can be saved and re-run.</p>
+        <label>Requirement
+          <textarea id="wf-requirement" rows="4" placeholder="e.g. When a new participant signs up, check their eligibility, register them and create a team they lead."></textarea>
+        </label>
+        <div class="examples">
+          <span>Try:</span>
+          <button class="chip wf-ex" data-ex="When a new participant signs up, check their eligibility, register them and create a team they lead.">Onboard + team</button>
+          <button class="chip wf-ex" data-ex="Submit a project for a registered participant: check the problem statement is in English, create the draft with all materials, check it is complete, then finalise it for judging.">Submit project</button>
+          <button class="chip wf-ex" data-ex="Look up a participant's status and show the current leaderboard.">Status + leaderboard</button>
+          <button class="chip wf-ex" data-ex="Preview which submissions would advance to the semi-finals, then advance them.">Selection (jury)</button>
+        </div>
+        <button id="wf-generate" type="button">Generate workflow</button>
+        <div id="wf-draft" class="result"></div>
+      </div>
+      <div class="card">
+        <div class="chat-head"><h2>Saved workflow agents</h2><button class="ghost" id="refresh-wf">Refresh</button></div>
+        <div id="wf-list"></div>
+        <div id="wf-run" class="hidden"></div>
+      </div>
     </div>
   </section>
 

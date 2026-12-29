@@ -72,6 +72,16 @@ CREATE TABLE IF NOT EXISTS scores (
     UNIQUE (submission_id, juror, round)
 );
 
+CREATE TABLE IF NOT EXISTS workflows (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    requirement TEXT NOT NULL DEFAULT '',
+    role        TEXT NOT NULL DEFAULT 'participant',
+    spec        TEXT NOT NULL,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS audit_log (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     thread_id   TEXT NOT NULL DEFAULT '',

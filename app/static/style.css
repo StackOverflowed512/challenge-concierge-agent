@@ -76,3 +76,21 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: upp
 .stat b { display: block; font-size: 20px; }
 .stat span { font-size: 12px; color: var(--muted); }
 td button { padding: 4px 10px; font-size: 13px; }
+
+/* workflow builder */
+.flow { display: flex; flex-direction: column; gap: 0; margin: 8px 0; }
+.flow .wf-step { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 13px; background: var(--bg); }
+.flow .wf-step.critical { border-color: var(--warn); }
+.flow .wf-step.ok { border-left: 3px solid var(--ok); } .flow .wf-step.fail { border-left: 3px solid var(--err); }
+.flow .arrow { text-align: center; color: var(--muted); line-height: 1.1; font-size: 13px; }
+.wf-step .name { font-family: ui-monospace, Consolas, monospace; font-weight: 600; }
+.wf-step pre { white-space: pre-wrap; word-break: break-all; margin: 4px 0 0; font-size: 12px; color: var(--muted); }
+.tag { font-size: 11px; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); margin-left: 6px; }
+.tag.warn { color: var(--warn); border-color: var(--warn); }
+.warnings { color: var(--warn); font-size: 13px; margin: 6px 0; padding-left: 18px; }
+.wf-item { border-bottom: 1px solid var(--line); padding: 10px 0; display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+.wf-item .actions { display: flex; gap: 6px; }
+.wf-item button { padding: 4px 10px; font-size: 13px; }
+#wf-run { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+details summary { cursor: pointer; color: var(--muted); font-size: 13px; margin: 8px 0; }
+textarea.json { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
