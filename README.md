@@ -31,7 +31,7 @@ Check the LLM connection, and see **[TESTING.md](TESTING.md)** for the full manu
 .\.venv\Scripts\python scripts\check_llm.py
 ```
 
-Run the tests (33 tests: services, agent graph, LLM layer, API, workflow builder):
+Run the tests (39 tests: services, agent graph, LLM layer, API, workflow builder):
 
 ```powershell
 .\.venv\Scripts\python -m pytest

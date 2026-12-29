@@ -15,7 +15,7 @@ from . import config, db, services
 from .agent import workflow_builder
 from .agent.runner import get_runner
 from .agent.workflow_runtime import get_workflow_runner, mermaid
-from .privacy import redact_text
+from .privacy import redact, redact_text
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -297,8 +297,27 @@ def _role(role: str, token: str) -> str:
     return role
 
 
-def _workflow_out(wf: dict) -> dict:
-    return {**wf, "mermaid": mermaid(wf["spec"])}
+def _workflow_out(wf: dict, diagram: bool = True) -> dict:
+    """A saved workflow as returned by the API: literal e-mails/phone numbers in its spec are masked."""
+    out = redact(wf)  # spec, name and description may hold literal e-mails/phone numbers
+    return {**out, "mermaid": mermaid(wf["spec"])} if diagram else out
+
+
+def _load_workflow(workflow_id: int) -> dict:
+    try:
+        return services.get_workflow(workflow_id)
+    except services.ServiceError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+def _load_run_workflow(thread_id: str, token: str) -> dict:
+    """The workflow a run belongs to; a jury workflow's runs need the jury token (same rule as run/approve)."""
+    try:
+        wf = services.get_workflow(get_workflow_runner().workflow_id_of(thread_id))
+    except (ValueError, services.ServiceError):
+        raise HTTPException(status_code=404, detail="Unknown workflow run.")
+    _role(wf["role"], token)
+    return wf
 
 
 @app.post("/api/workflows/generate")
@@ -330,22 +349,23 @@ def workflow_save(body: WorkflowSaveIn, x_jury_token: str = Header(default="")):
 
 @app.get("/api/workflows")
 def workflow_list():
-    return services.list_workflows()
+    return [_workflow_out(wf, diagram=False) for wf in services.list_workflows()]
 
 
 @app.get("/api/workflows/{workflow_id}")
 def workflow_get(workflow_id: int):
-    return _workflow_out(services.get_workflow(workflow_id))
+    return _workflow_out(_load_workflow(workflow_id))
 
 
 @app.delete("/api/workflows/{workflow_id}", status_code=204, dependencies=[Depends(require_jury)])
 def workflow_delete(workflow_id: int):
+    _load_workflow(workflow_id)
     services.delete_workflow(workflow_id)
 
 
 @app.post("/api/workflows/{workflow_id}/run")
 def workflow_run(workflow_id: int, body: WorkflowRunIn, x_jury_token: str = Header(default="")):
-    wf = services.get_workflow(workflow_id)
+    wf = _load_workflow(workflow_id)
     role = _role(wf["role"], x_jury_token)
     try:
         return get_workflow_runner().run(wf, body.inputs, role)
@@ -355,24 +375,19 @@ def workflow_run(workflow_id: int, body: WorkflowRunIn, x_jury_token: str = Head
 
 @app.post("/api/workflows/runs/{thread_id}/approve")
 def workflow_approve(thread_id: str, body: WorkflowApprovalIn, x_jury_token: str = Header(default="")):
-    runner = get_workflow_runner()
+    wf = _load_run_workflow(thread_id, x_jury_token)
     try:
-        wf = services.get_workflow(runner.workflow_id_of(thread_id))
-    except (ValueError, services.ServiceError):
-        raise HTTPException(status_code=404, detail="Unknown workflow run.")
-    _role(wf["role"], x_jury_token)
-    try:
-        return runner.resume(wf, thread_id, body.approved)
+        return get_workflow_runner().resume(wf, thread_id, body.approved)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
 
 
 @app.get("/api/workflows/runs/{thread_id}")
-def workflow_run_status(thread_id: str):
-    runner = get_workflow_runner()
+def workflow_run_status(thread_id: str, x_jury_token: str = Header(default="")):
+    wf = _load_run_workflow(thread_id, x_jury_token)
     try:
-        return runner.snapshot(services.get_workflow(runner.workflow_id_of(thread_id)), thread_id)
-    except (ValueError, services.ServiceError):
+        return get_workflow_runner().snapshot(wf, thread_id)
+    except ValueError:
         raise HTTPException(status_code=404, detail="Unknown workflow run.")
 
 

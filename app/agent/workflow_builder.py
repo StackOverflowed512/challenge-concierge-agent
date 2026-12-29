@@ -26,6 +26,7 @@ from typing import Any
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from .. import config
+from ..privacy import PHONE_RE, _mask_phone
 from .state import detokenize, tokenize_pii
 from .tools import ALL_TOOLS, CRITICAL_TOOLS, JURY_ONLY_TOOLS, tools_for_role
 
@@ -98,9 +99,14 @@ def generate_workflow(requirement: str, role: str = "participant") -> dict[str, 
             from .graph import _llm_error
 
             mode, llm_err = "offline-fallback", _llm_error(exc)
-    if raw is None:
-        raw = offline_design(requirement, role)
-    spec, warnings = normalize_spec(raw, role)
+    if raw is not None:
+        try:
+            spec, warnings = normalize_spec(raw, role)
+            return {"spec": spec, "warnings": warnings, "mode": mode, "llm_error": llm_err}
+        except WorkflowError as exc:  # the model answered, but nothing it designed is runnable
+            log.info("LLM workflow design unusable, using offline designer: %s", exc)
+            mode, llm_err = "offline-fallback", f"The LLM's design had no usable step ({exc})"
+    spec, warnings = normalize_spec(offline_design(requirement, role), role)
     return {"spec": spec, "warnings": warnings, "mode": mode, "llm_error": llm_err}
 
 
@@ -109,6 +115,7 @@ def _llm_design(requirement: str, role: str) -> dict:
 
     catalog, _ = llm_brain._tool_catalog(role)
     tokenized, vault = tokenize_pii(requirement, {})  # raw e-mails never reach the model
+    tokenized = PHONE_RE.sub(_mask_phone, tokenized)  # nor phone numbers (no tool takes one)
     prompt = WORKFLOW_PROMPT.replace("<<TOOLS>>", catalog).replace("<<REQUIREMENT>>", tokenized)
     resp = llm_brain._invoke([SystemMessage(llm_brain._system(role)), HumanMessage(prompt)])
     data = llm_brain._parse_json(llm_brain.text_of(resp))
@@ -238,6 +245,7 @@ def normalize_spec(raw: Any, role: str = "participant") -> tuple[dict, list[str]
 
     steps: list[dict] = []
     seen_ids: set[str] = set()
+    renames: dict[str, str] = {}  # id the definition used -> id actually given, so references follow
     for i, rs in enumerate(raw.get("steps") or [], 1):
         if not isinstance(rs, dict):
             continue
@@ -248,14 +256,19 @@ def normalize_spec(raw: Any, role: str = "participant") -> tuple[dict, list[str]
         if tool not in allowed:
             warnings.append(f"Unknown tool '{tool}' removed." if tool else "A step without a tool was removed.")
             continue
-        sid = str(rs.get("id") or "").strip().lower()
+        raw_id = str(rs.get("id") or "").strip()
+        sid = raw_id.lower()
         if not ID_RE.match(sid) or sid in seen_ids or sid in RESERVED_IDS:
-            sid = f"s{i}"
-            while sid in seen_ids:
-                sid += "_"
+            sid = _free_id(f"s{i}", seen_ids)
+        if raw_id and raw_id != sid and raw_id not in renames and raw_id not in seen_ids:
+            renames[raw_id] = sid
         params, _ = _param_info(tool)
+        raw_args = rs.get("args") or {}
+        if not isinstance(raw_args, dict):
+            warnings.append(f"{sid}: arguments must be a JSON object; ignored.")
+            raw_args = {}
         args = {}
-        for k, v in (rs.get("args") or {}).items():
+        for k, v in raw_args.items():
             if k not in params:
                 warnings.append(f"{sid}: unknown argument '{k}' for {tool} removed.")
             elif v not in (None, ""):
@@ -272,6 +285,10 @@ def normalize_spec(raw: Any, role: str = "participant") -> tuple[dict, list[str]
                             + (" available to this role." if role != "jury" else "."))
 
     _ensure_check_before_finalize(steps, warnings)
+    if len(steps) > MAX_WORKFLOW_STEPS:  # counted after the inserted checks; a check always precedes its finalise
+        if not any(w.startswith("Only the first") for w in warnings):
+            warnings.append(f"Only the first {MAX_WORKFLOW_STEPS} steps are kept.")
+        del steps[MAX_WORKFLOW_STEPS:]
 
     # References and required arguments.
     for idx, step in enumerate(steps):
@@ -285,7 +302,7 @@ def normalize_spec(raw: Any, role: str = "participant") -> tuple[dict, list[str]
                     if name not in inputs:
                         inputs[name] = {"name": name, "description": "", "required": True}
                         warnings.append(f"Input '{name}' was used but not declared; added.")
-                elif ref not in earlier:
+                elif renames.get(ref, ref) not in earlier:
                     warnings.append(f"{step['id']}: '{v}' refers to a step that does not run before it; removed.")
                     ok = False
             if isinstance(v, str) and "{{" in v and not REF_RE.search(v):
@@ -295,7 +312,8 @@ def normalize_spec(raw: Any, role: str = "participant") -> tuple[dict, list[str]
                 del step["args"][k]
             elif isinstance(v, str):
                 step["args"][k] = REF_RE.sub(lambda m: "{{" + m.group(1) + "."
-                                             + (_snake(m.group(2)) if m.group(1) == "inputs" else m.group(2))
+                                             + (_snake(m.group(2)) if m.group(1) == "inputs"
+                                                else renames.get(m.group(2), m.group(2)))
                                              + m.group(3) + "}}", v)
         for p in sorted(required - set(step["args"])):
             producer = PRODUCERS.get(p)
@@ -311,17 +329,23 @@ def normalize_spec(raw: Any, role: str = "participant") -> tuple[dict, list[str]
 
     # Keep only inputs that are used; derive a type for the run form.
     used: dict[str, str] = {}
+    needed: set[str] = set()  # inputs that are the whole value of a required tool argument
     for step in steps:
-        params, _ = _param_info(step["tool"])
+        params, required = _param_info(step["tool"])
         for k, v in step["args"].items():
             for kind, ref, _p in REF_RE.findall(v) if isinstance(v, str) else []:
                 if kind == "inputs":
                     whole = REF_RE.fullmatch(v.strip()) is not None
                     used.setdefault(ref, params[k].get("type", "string") if whole else "string")
+                    if whole and k in required:
+                        needed.add(ref)
     for name, item in inputs.items():
         if not item["description"]:
             item["description"] = name.replace("_", " ").capitalize()
         item["type"] = "integer" if used.get(name) == "integer" else "string"
+        if name in needed and not item["required"]:
+            item["required"] = True
+            warnings.append(f"Input '{name}' feeds a required argument, so it is now required.")
 
     spec = {
         "name": str(raw.get("name") or "").strip()[:80] or "Custom workflow",
@@ -338,13 +362,20 @@ def _ensure_check_before_finalize(steps: list[dict], warnings: list[str]) -> Non
     while i < len(steps):
         s = steps[i]
         if s["tool"] == "finalize_submission" and (i == 0 or steps[i - 1]["tool"] != "check_submission"):
-            sid = s["id"] + "_check"
+            sid = _free_id(s["id"] + "_check", {x["id"] for x in steps})
             steps.insert(i, {"id": sid, "tool": "check_submission",
                              "args": {k: v for k, v in s["args"].items() if k == "submission_id"},
                              "description": "Check prototype, pitch deck and demo video are complete"})
             warnings.append("Added a completeness check before finalising the submission.")
             i += 1
         i += 1
+
+
+def _free_id(base: str, taken: set[str]) -> str:
+    sid = base
+    while sid in taken or sid in RESERVED_IDS:
+        sid += "_"
+    return sid
 
 
 def input_names(spec: dict) -> list[str]:

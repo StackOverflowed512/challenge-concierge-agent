@@ -125,3 +125,85 @@ def test_jury_workflows_need_token(client):
     assert client.post(f"/api/workflows/{wf['id']}/run", json={"inputs": {}}).status_code == 401
     assert client.delete(f"/api/workflows/{wf['id']}").status_code == 401
     assert client.delete(f"/api/workflows/{wf['id']}", headers=JURY).status_code == 204
+
+
+def _fake_llm(monkeypatch, reply, seen=None):
+    monkeypatch.setattr(config, "LLM_PROVIDER", "mistral")
+    monkeypatch.setenv("MISTRAL_API_KEY", "x")
+
+    def invoke(messages, *a, **k):
+        if seen is not None:
+            seen.append(" ".join(str(m.content) for m in messages))
+        return AIMessage(content=reply)
+    monkeypatch.setattr(llm_brain, "_invoke", invoke)
+
+
+def test_pii_never_reaches_llm_and_saved_specs_are_masked(client, monkeypatch):
+    seen: list[str] = []
+    reply = json.dumps({"name": "Status of [EMAIL_1]", "inputs": [],
+                        "steps": [{"id": "s1", "tool": "get_participant_status", "args": {"email": "[EMAIL_1]"}}]})
+    _fake_llm(monkeypatch, reply, seen)
+    req = "Show the status of alice.secret@corp.com, phone +971 50 123 4567"
+    out = client.post("/api/workflows/generate", json={"requirement": req}).json()
+    assert "alice.secret@corp.com" not in seen[0] and "123 4567" not in seen[0] and "[EMAIL_1]" in seen[0]
+    assert out["spec"]["steps"][0]["args"]["email"] == "alice.secret@corp.com"   # the requester sees their draft
+    wf = client.post("/api/workflows", json={"spec": out["spec"], "requirement": req}).json()
+    for body in (wf, client.get("/api/workflows").json(), client.get(f"/api/workflows/{wf['id']}").json()):
+        assert "alice.secret@corp.com" not in json.dumps(body)
+    # the stored spec keeps the real value, so the run still works
+    r = client.post(f"/api/workflows/{wf['id']}/run", json={"inputs": {}}).json()
+    assert "No participant" in r["trace"][0]["error"] and "alice.secret@corp.com" not in json.dumps(r)
+
+
+def test_unusable_llm_design_falls_back_to_offline(monkeypatch):
+    _fake_llm(monkeypatch, json.dumps({"steps": [{"id": "s1", "tool": "send_email", "args": {}}]}))
+    out = generate_workflow("check eligibility and register", "participant")
+    assert out["mode"] == "offline-fallback" and "no usable step" in out["llm_error"]
+    assert [s["tool"] for s in out["spec"]["steps"]] == ["check_eligibility", "register_participant"]
+
+
+def test_malformed_and_colliding_specs(client):
+    # arguments that are not an object -> warning, not a server error
+    r = client.post("/api/workflows", json={"spec": {"steps": [{"tool": "get_team", "args": ["x"]}]}})
+    assert r.status_code == 201 and any("JSON object" in w for w in r.json()["warnings"])
+    # the inserted completeness check never reuses an existing step id, and the workflow compiles
+    spec, _ = normalize_spec({"steps": [
+        {"id": "s1_check", "tool": "get_challenge_info", "args": {}},
+        {"id": "s1", "tool": "finalize_submission", "args": {"submission_id": "{{inputs.sid}}"}}]})
+    ids = [s["id"] for s in spec["steps"]]
+    assert len(ids) == len(set(ids)) and [s["tool"] for s in spec["steps"]][1:] == ["check_submission",
+                                                                                   "finalize_submission"]
+    wf = client.post("/api/workflows", json={"spec": spec}).json()
+    assert wf["mermaid"]
+    r = client.post(f"/api/workflows/{wf['id']}/run", json={"inputs": {"sid": "999"}}).json()
+    assert r["status"] == "stopped" and "does not exist" in r["stopped_reason"]
+    assert client.get("/api/workflows/9999").status_code == 404
+    assert client.post("/api/workflows/9999/run", json={"inputs": {}}).status_code == 404
+
+
+def test_renamed_ids_keep_references_and_inputs_feeding_required_args_are_required():
+    spec, w = normalize_spec({
+        "inputs": [{"name": "text", "required": False}],
+        "steps": [{"id": "Start", "tool": "check_english", "args": {"text": "{{inputs.text}}"}},
+                  {"id": "S2", "tool": "get_leaderboard", "args": {"stage": "{{steps.Start.language}}"}}]})
+    assert [s["id"] for s in spec["steps"]] == ["s1", "s2"]
+    assert spec["steps"][1]["args"]["stage"] == "{{steps.s1.language}}"
+    assert spec["inputs"][0]["required"] and any("now required" in x for x in w)
+
+
+def test_step_cap_counts_inserted_checks():
+    spec, w = normalize_spec({"steps": [{"tool": "finalize_submission", "args": {"submission_id": i}}
+                                        for i in range(1, 13)]})
+    tools = [s["tool"] for s in spec["steps"]]
+    assert len(tools) == workflow_builder.MAX_WORKFLOW_STEPS
+    assert all(tools[i - 1] == "check_submission" for i, t in enumerate(tools) if t == "finalize_submission")
+
+
+def test_jury_run_status_needs_token(client):
+    req = {"requirement": "Preview which submissions advance to the semi-finals.", "role": "jury"}
+    out = client.post("/api/workflows/generate", json=req, headers=JURY).json()
+    wf = client.post("/api/workflows", json={"spec": out["spec"], "role": "jury"}, headers=JURY).json()
+    r = client.post(f"/api/workflows/{wf['id']}/run", json={"inputs": {}}, headers=JURY).json()
+    assert client.get(f"/api/workflows/runs/{r['thread_id']}").status_code == 401
+    assert client.get(f"/api/workflows/runs/{r['thread_id']}", headers=JURY).json()["thread_id"] == r["thread_id"]
+    assert client.get("/api/workflows/runs/wf9999-abc").status_code == 404

@@ -135,7 +135,7 @@ def _make_step(spec: dict, idx: int):
         if step.get("critical"):
             decision = interrupt({
                 "type": "approval_required",
-                "question": f"Step {step['id']} of workflow \"{spec['name']}\" is a critical action. Approve?",
+                "question": f"Step {step['id']} of workflow \"{redact(spec['name'])}\" is a critical action. Approve?",
                 "actions": [{"tool": tool_name, "args": safe_args, "description": step["description"]}],
             })
             approved = bool(decision.get("approved")) if isinstance(decision, dict) else bool(decision)
@@ -172,7 +172,7 @@ def _finish(spec: dict):
         trace = state.get("trace", [])
         stopped = state.get("status") == "stopped"
         done = sum(1 for t in trace if t.get("ok"))
-        lines = [f"**{spec['name']}**: " + (f"stopped after {done} of {len(spec['steps'])} steps."
+        lines = [f"**{redact(spec['name'])}**: " + (f"stopped after {done} of {len(spec['steps'])} steps."
                                             if stopped else f"completed all {len(spec['steps'])} steps.")]
         for t in trace:
             lines.append(f"- {t['step']} `{t['tool']}`: " + ("ok" if t.get("ok") else f"failed: {t.get('error')}")
@@ -286,7 +286,7 @@ class WorkflowRunner:
         return {
             "thread_id": thread_id,
             "workflow_id": wf["id"],
-            "workflow": wf["spec"]["name"],
+            "workflow": redact(wf["spec"]["name"]),
             "role": v.get("role", ""),
             "status": "awaiting_approval" if approval else v.get("status", ""),
             "trace": v.get("trace", []),
