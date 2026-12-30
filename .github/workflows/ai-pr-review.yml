@@ -35,10 +35,11 @@ jobs:
         run: python -m pip install -e ./code_review_agent
 
       - name: Run AI reviewer
+        id: run-review
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           REVIEW_BASE_REF: origin/${{ github.event.pull_request.base.ref }}
-        run: python -m code_review_agent.review_agent
+        run: python code_review_agent/review_agent.py
 
       - name: Publish review summary
         if: always() && steps.run-review.outcome == 'success'
