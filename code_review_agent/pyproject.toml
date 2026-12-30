@@ -1,0 +1,10 @@
+
+[project]
+name = "challenge-concierge-pr-reviewer"
+version = "0.1.0"
+description = "AI-powered GitHub pull request reviewer using Google Antigravity"
+requires-python = ">=3.10"
+dependencies = [
+    "google-antigravity",
+    "pydantic>=2.0",
+]

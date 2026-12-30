@@ -1,0 +1,7 @@
+Metadata-Version: 2.4
+Name: challenge-concierge-pr-reviewer
+Version: 0.1.0
+Summary: AI-powered GitHub pull request reviewer using Google Antigravity
+Requires-Python: >=3.10
+Requires-Dist: google-antigravity
+Requires-Dist: pydantic>=2.0
