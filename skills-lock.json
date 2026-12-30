@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "skills": {
+    "code-review-and-quality": {
+      "source": "addyosmani/agent-skills",
+      "sourceType": "github",
+      "skillPath": "skills/code-review-and-quality/SKILL.md",
+      "computedHash": "39fb55bd718310e46ed7c73a850991048705420315df26c375d5b86cd85e874e"
+    }
+  }
+}
