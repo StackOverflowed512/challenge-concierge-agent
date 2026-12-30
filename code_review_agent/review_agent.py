@@ -51,11 +51,9 @@ def get_diff() -> str:
             "Make sure the base branch exists locally and try again."
         ) from exc
 
-    if not diff.strip():
-        raise RuntimeError(
-            f"No changes found between {base_ref} and HEAD."
-        )
-
+    # Some PRs only change files intentionally excluded from review
+    # (for example, workflow or reviewer configuration files). Treat those
+    # as a successful no-op rather than failing the entire Actions job.
     return diff
 
 
@@ -239,6 +237,22 @@ async def main():
 
     print("Generating Git diff...")
     diff = get_diff()
+
+    if not diff.strip():
+        result = ReviewResult(
+            summary=(
+                "No reviewable source-code changes were found. "
+                "The PR only changes files excluded from AI review."
+            ),
+            findings=[],
+        )
+        OUTPUT_JSON.write_text(
+            json.dumps(result.model_dump(), indent=2),
+            encoding="utf-8",
+        )
+        OUTPUT_MD.write_text(create_markdown(result), encoding="utf-8")
+        print("No reviewable changes; generated an informational summary.")
+        return
 
     print("Finding changed lines...")
     changed_lines = get_changed_lines(diff)
