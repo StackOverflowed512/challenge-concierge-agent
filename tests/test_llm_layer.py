@@ -51,3 +51,10 @@ def test_submit_plan_always_ends_with_finalize(monkeypatch):
     monkeypatch.setattr(llm_brain, "_invoke", lambda *a, **k: AIMessage(content=reply))
     out = llm_brain.plan_calls([HumanMessage("Submit X")], "participant")
     assert [c["tool"] for c in out["calls"]] == ["create_submission", "check_submission", "finalize_submission"]
+
+
+def test_parse_json_repairs_invalid_escapes():
+    # models sometimes escape characters JSON does not allow ("\_", "\'"); valid escapes must survive
+    raw = '```json\n{"name": "Team\\_lead", "note": "it\\\'s", "path": "a\\\\b", "q": "say \\"hi\\"\\n"}\n```'
+    assert llm_brain._parse_json(raw) == {"name": "Team\\_lead", "note": "it\\'s", "path": "a\\b",
+                                          "q": 'say "hi"\n'}

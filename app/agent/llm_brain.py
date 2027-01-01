@@ -202,12 +202,23 @@ def text_of(msg: BaseMessage) -> str:
                    if not isinstance(b, dict) or b.get("type") == "text")
 
 
+# A valid JSON escape pair, or a lone backslash that starts an invalid escape (models sometimes write "\_" or "\'").
+_ESCAPE_RE = re.compile(r'\\(["\\/bfnrt]|u[0-9a-fA-F]{4})|\\')
+
+
 def _parse_json(raw: str) -> dict:
     raw = re.sub(r"```(?:json)?", "", raw).strip()
     start = raw.find("{")
     if start < 0:
         raise ValueError("planner returned no JSON")
-    obj, _ = json.JSONDecoder().raw_decode(raw[start:])
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(raw[start:])
+    except json.JSONDecodeError as exc:
+        if "escape" not in str(exc):
+            raise
+        # Keep valid escapes, turn each invalid one into a literal backslash, and try again.
+        fixed = _ESCAPE_RE.sub(lambda m: m.group(0) if m.group(1) else "\\\\", raw[start:])
+        obj, _ = json.JSONDecoder().raw_decode(fixed)
     return obj
 
 
